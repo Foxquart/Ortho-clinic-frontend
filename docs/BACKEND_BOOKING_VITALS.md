@@ -1,7 +1,7 @@
-# Backend changes for booking vitals, optional phone, and optional time
+# Backend changes for vitals, optional phone, optional time, and custom frequency
 
 **Audience:** the API maintainers.
-**Shipped with:** the frontend change in `docs/superpowers/specs/2026-11-17-booking-vitals-design.md`.
+**Shipped with:** the frontend change in `docs/BOOKING_VITALS_DESIGN.md`.
 **Deploy order:** API first, then frontend. Until the API accepts the new
 payloads, a booking without a phone or with vitals receives a `422`.
 
@@ -10,13 +10,21 @@ still accepted, so old clients and old data keep working.
 
 ---
 
-## 1. Appointment vitals
+## 1. Vitals: appointments and prescriptions
 
-Vitals move from the prescription to the appointment. The pad no longer sends
-`vitals_*`; the booking dialog does. Height does not exist anywhere in the API
-today, so it is a new column.
+Vitals are now recorded in **both** places, because they answer two different
+questions:
 
-### Columns
+- **At booking** (`appointments.vitals_*`) — what the desk measured when the
+  patient arrived. This is the set the booking dialog fills in.
+- **In the consultation** (`prescriptions.vitals_*`) — what the doctor measured
+  or wrote on the pad, and what the printed prescription must show. The pad
+  sends these again; it stopped for a while and the decision was reversed.
+
+Height does not exist anywhere in the API today, so it is a new column on both
+tables.
+
+### Columns — appointments
 
 Add to the `appointments` table (all nullable):
 
@@ -49,7 +57,21 @@ ALTER TABLE appointments
     CHECK (vitals_weight_kg IS NULL OR vitals_weight_kg BETWEEN 0 AND 500);
 ```
 
-### API contract
+### Columns — prescriptions
+
+Three of these already exist (`vitals_bp`, `vitals_spo2`, `vitals_pulse_bpm`,
+`vitals_weight_kg`). Only height is new:
+
+```sql
+ALTER TABLE prescriptions
+  ADD COLUMN vitals_height_cm NUMERIC(5,2) NULL;
+
+ALTER TABLE prescriptions
+  ADD CONSTRAINT prescriptions_vitals_height_range
+    CHECK (vitals_height_cm IS NULL OR vitals_height_cm BETWEEN 0 AND 300);
+```
+
+### API contract — appointments
 
 `POST /appointments` (staff) and `POST /public/appointments` (patient) — add to
 `AppointmentCreateRequest` and `AppointmentCreateByPatientRequest`:
@@ -78,9 +100,9 @@ Validation:
 | `vitals_weight_kg` | decimal | no | 0–500, at most 2 decimals |
 
 Accept the decimal fields as either a JSON number or a numeric string; the
-frontend sends numbers, and older integrations may send strings. Store
-`NUMERIC`, return them as strings in JSON (the prescription schema already
-returns `vitals_weight_kg` that way), and the frontend will accept either.
+booking dialog sends numbers, the pad sends two-place strings, and older
+integrations may send anything numeric. Store `NUMERIC`, return them as strings
+in JSON, and both frontends accept either.
 
 `AppointmentDetailResponse` — add the same five fields to every response that
 returns an appointment (`POST /appointments`, `GET /appointments`,
@@ -104,20 +126,43 @@ returns an appointment (`POST /appointments`, `GET /appointments`,
 Also add the five fields to `AppointmentUpdateRequest` (all nullable) so a
 mistyped reading can be corrected without deleting the appointment.
 
-### What happens to the prescription columns
+### API contract — prescriptions
 
-Keep `prescriptions.vitals_*` for historical rows — do not drop them. New
-prescriptions will send `null`. The pad no longer shows the fields and
-`POST /prescriptions` / `POST /prescriptions/preview` no longer send them.
-Leave the fields in `PrescriptionCreateRequest` so older clients still work.
+`PrescriptionCreateRequest` already carries `vitals_bp`, `vitals_spo2`,
+`vitals_pulse_bpm` and `vitals_weight_kg`. Add `vitals_height_cm` (0–300,
+two decimals, number or string), and echo all five on `PrescriptionResponse`
+and `PrescriptionDetailResponse`. The pad always sends all five keys, with
+`null` for anything not measured — never `""`, never `0`.
+
+`POST /prescriptions/preview` takes the same body and must render them the way
+the saved prescription will, or the live preview lies about the page.
 
 ### Print template
 
-Remove the vitals line from the printed HTML (`GET /prescriptions/{id}/print`
-and the preview). Old prescriptions may still have values; the request is that
-the page no longer show them. If the template hides the line when all four are
-null, that is not enough — new prescriptions will all be null and old ones
-would still print. Remove the block.
+The printed page shows the vitals again. Restore (or keep) the vitals line in
+`GET /prescriptions/{id}/print` and the preview, printing only the fields that
+are not null, and include height when it was taken — for example
+`BP 140/90 · HR 76 · SpO₂ 98% · Ht 170 cm · Wt 72 kg`.
+
+A prescription with no vitals must print no line at all, not a row of dashes.
+
+---
+
+## 1a. Custom frequency wording
+
+The pad has always sent `frequency` as free text, and it is now explicitly used
+that way: an injection schedule, "1 ampoule at night", "day 1 and day 3", and
+anything else the doctor types. Requirements on the API:
+
+- `PrescriptionItemCreate.frequency` stays `str`, 1..64, sent verbatim.
+- Store it as written. Do not normalise, title-case or rewrite it.
+- The print template must print the string as-is when it does not parse as a
+  `m-a-n` schedule; the existing schedule wording (`frequency_words`) applies
+  only when it does.
+- Rejecting "unrecognised" frequencies would break injections and every other
+  non-tablet course, so do not validate the shape.
+
+The pad's own `maxLength` is now 64 to match the declared bound.
 
 ---
 
@@ -199,14 +244,16 @@ still chooses a slot.
 ## 4. Patient "last vitals"
 
 `PatientDetailScreen` shows the most recent measurements. It reads the latest
-prescription first, then `patient.medical_history.vitals`. Once new
-prescriptions stop carrying vitals, a visit's readings live on the appointment
-and the screen will fall back to stale patient-record values.
+prescription first, then `patient.medical_history.vitals`, and now also shows
+height when the prescription carries it.
 
-Recommended follow-up (not blocking this frontend change): include the latest
-non-null appointment vitals in `GET /patients/{patient_id}/summary`, or expose
-a `GET /patients/{patient_id}/vitals` that merges appointment readings, so the
-patient header stays correct.
+Because the pad records vitals again, this keeps working for visits where the
+doctor took a reading. A visit where only the desk measured them (vitals on the
+appointment, prescription empty) will still fall back to the patient record's
+values. When you get to it, include the latest non-null appointment vitals in
+`GET /patients/{patient_id}/summary`, or expose
+`GET /patients/{patient_id}/vitals` that merges appointment and prescription
+readings, so the patient header is right either way.
 
 ---
 
@@ -218,8 +265,10 @@ patient header stays correct.
 - Add tests for:
   - booking with all five vitals, then reading them back;
   - booking with no vitals (all null);
+  - a prescription with vitals, including height, on create, preview and print;
+  - a prescription with no vitals prints no vitals line;
   - each vitals bound (0/100, 20/300, 0/300, 0/500) and one over each;
+  - a free-text frequency ("1 injection at night") stored and printed verbatim;
   - inline patient with no phone, with a phone, and with a duplicate phone;
   - no-phone dedupe by name + date of birth;
-  - public booking with and without `patient_phone`;
-  - print HTML with no vitals block.
+  - public booking with and without `patient_phone`.

@@ -1,20 +1,24 @@
 # Booking vitals, optional phone, no time picker, D/M/Y dates
 
 **Date:** 2026-11-17
+**Revised:** 2026-11-22 — vitals restored to the prescription pad (with height),
+and a custom frequency entry added to every medicine row.
 **Status:** approved (scope agreed in conversation; backend ships separately)
 
 ## Intent
 
-Move the per-visit measurements from the prescription pad to the appointment
-booking dialog, let a patient be booked without a phone number, stop asking for
-a time in the staff booking dialog, and make every date field show and accept
-`DD/MM/YYYY` regardless of the machine's locale.
+Record the per-visit measurements both at booking and on the prescription, let a
+patient be booked without a phone number, stop asking for a time in the staff
+booking dialog, and make every date field show and accept `DD/MM/YYYY`
+regardless of the machine's locale.
 
 ## Goals
 
-- Staff booking dialog: phone optional for a new patient; BP, SpO₂, height and
-  weight fields; no time picker; date as `DD/MM/YYYY`.
-- Prescription pad: no vitals block, no vitals sent.
+- Staff booking dialog: phone optional for a new patient; BP, SpO₂, HR, height
+  and weight fields; no time picker; date as `DD/MM/YYYY`.
+- Prescription pad: BP, SpO₂, HR, height and weight, sent with the prescription
+  and printed on it. Every medicine row accepts a frequency written in the
+  doctor's own words, not only a `1-0-1` schedule.
 - One date control, used everywhere, that always reads and writes `DD/MM/YYYY`.
 - The booking dialog and drawers scroll on browsers without `dvh` support.
 - A short backend guide describing every API change the frontend depends on.
@@ -27,13 +31,19 @@ a time in the staff booking dialog, and make every date field show and accept
 
 ## Decisions
 
-1. **Vitals belong to the appointment.** The prescription keeps its historical
-   columns for old records, but the pad stops sending them. New appointments
-   carry `vitals_bp`, `vitals_spo2`, `vitals_height_cm`, `vitals_weight_kg`.
-   Height is new; nothing in the API has it today.
-2. **HR moves with the rest.** The pad currently shows BP, SpO₂, HR, weight. A
-   lone HR left behind would be orphaned, so HR is added to the booking form
-   too (`vitals_pulse_bpm`), even though the request listed only four fields.
+1. **Vitals live at the appointment and on the prescription.** They answer two
+   different questions: what the desk measured at check-in, and what the doctor
+   measured or wrote in the consultation — the second is what the printed page
+   must show. The pad was emptied of them for a while and they are back, now
+   with height, which nothing in the API had. Both sets are optional.
+2. **HR moves with the rest.** The pad shows BP, SpO₂, HR, height, weight, so
+   the booking form takes the same five (`vitals_pulse_bpm` included) rather
+   than leaving HR orphaned in one place.
+3. **Frequency is free text, and says so.** `PrescriptionItemCreate.frequency`
+   has always been a 1..64 string; the pad now offers a "Custom…" chip beside
+   the usual presets, sends what the doctor typed, and prints it verbatim.
+   Injections and staged courses cannot be expressed as `1-0-1`, and
+   normalising them would change the prescription.
 3. **Phone is optional only where a booking creates a patient.** Existing
    patients already book without a phone. A blank phone is omitted from the
    payload. If the server cannot identify a patient without a phone, it should
@@ -77,16 +87,22 @@ a time in the staff booking dialog, and make every date field show and accept
   `vitals_spo2` (0–100), `vitals_height_cm` (0–300, ≤2 dp),
   `vitals_pulse_bpm` (20–300), `vitals_weight_kg` (0–500, ≤2 dp). Echo them in
   the appointment response.
+- `POST /prescriptions` and `/preview`: the five vitals again, with the new
+  `vitals_height_cm` column; echo them on the prescription responses.
 - `POST /appointments` / `PatientUpsert`: `phone` optional; `start_time`
   optional (server assigns the first free slot, 409 when the day is full).
 - `POST /public/appointments`: `patient_phone` optional.
-- Print template: remove the vitals line.
+- `PrescriptionItemCreate.frequency`: store 1..64 free text verbatim, including
+  words that are not a `1-0-1` schedule.
+- Print template: keep the vitals line (including height) and print a
+  frequency the schedule decoder cannot read exactly as written.
 - Old clients keep working (all new fields optional, old required fields still
   accepted).
 
 ## Risks
 
-- Appointment vitals are lost silently until the API accepts them.
+- Appointment and prescription vitals are lost silently until the API accepts
+  them; the pad's height has no column to land in until the migration runs.
 - Deploying the frontend before the backend makes time-less bookings fail with
   422; ship the backend first or together.
 - A new patient with no phone and no date of birth cannot be deduplicated; the

@@ -782,6 +782,19 @@ export interface PrescriptionCreateRequest {
   investigation_ids?: UUID[] | null
   /** max 4000 chars. */
   notes?: string | null
+  /**
+   * Vitals measured at this visit. All optional; `null` means not taken.
+   * `vitals_height_cm` is new — an older API will ignore it.
+   */
+  vitals_bp?: string | null
+  /** 0..100. */
+  vitals_spo2?: number | null
+  /** 0..300 cm; sent as a two-place string so no float rounding creeps in. */
+  vitals_height_cm?: number | string | null
+  /** 20..300 bpm. */
+  vitals_pulse_bpm?: number | null
+  /** 0..500 kg; two-place string, as above. */
+  vitals_weight_kg?: number | string | null
   follow_up_date?: DateString | null
   /**
    * One per pad draft. The API answers a repeat of the same id with the
@@ -820,6 +833,12 @@ export interface PrescriptionResponse {
   /** Absent on an older API. */
   investigations?: string | null
   notes: string | null
+  /** Recorded at this visit. Absent on an older API and null when not taken. */
+  vitals_bp?: string | null
+  vitals_spo2?: number | null
+  vitals_height_cm?: number | string | null
+  vitals_pulse_bpm?: number | null
+  vitals_weight_kg?: number | string | null
   follow_up_date: DateString | null
   status: PrescriptionStatus
   created_at: DateTimeString
@@ -853,6 +872,12 @@ export interface PrescriptionDetailResponse {
   /** Catalogue ids for the investigations above. Absent on an older API. */
   investigation_ids?: UUID[]
   notes: string | null
+  /** Recorded at this visit. Absent on an older API and null when not taken. */
+  vitals_bp?: string | null
+  vitals_spo2?: number | null
+  vitals_height_cm?: number | string | null
+  vitals_pulse_bpm?: number | null
+  vitals_weight_kg?: number | string | null
   follow_up_date: DateString | null
   status: PrescriptionStatus
   created_at: DateTimeString

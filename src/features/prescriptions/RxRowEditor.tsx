@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ChevronDown, Ear, Loader2, Search, Trash2, TriangleAlert } from 'lucide-react'
+import { ChevronDown, Ear, Loader2, Pencil, Search, Trash2, TriangleAlert } from 'lucide-react'
 import { apiGet } from '@/api/http'
 import { endpoints } from '@/api/endpoints'
 import { qk } from '@/lib/query'
@@ -32,6 +32,10 @@ const FOOD_OPTIONS = [
  * One tap each for the frequencies this clinic writes all day. The mono value
  * is what lands in the field; the words are what the doctor thinks in.
  * "SOS" also marks the row as-needed (PRN).
+ *
+ * Anything that is not one of these is the doctor's own wording — an injection
+ * schedule, "1 ampoule at night", "on day 1 and day 3" — typed straight into
+ * the field, or started from the Custom chip below.
  */
 const FREQUENCY_PRESETS = [
   { value: '1-0-0', label: 'Morning' },
@@ -157,6 +161,14 @@ export function RxRowEditor({
     .join(' · ')
   const unitHint = row.dosageForm ? FREQUENCY_UNIT_HINT[row.dosageForm] : undefined
   const quantityHint = suggestQuantity(row.frequency.value, row.durationDays.value)
+
+  /* The field takes any wording ("1 injection at night", "on day 1 and day 3");
+     the schedule decoder only speaks 1-0-1, so custom text is read back as
+     itself and never silently "translated". */
+  const frequencyText = row.frequency.value.trim()
+  const isPreset = FREQUENCY_PRESETS.some((preset) => preset.value === frequencyText)
+  const isCustom = frequencyText !== '' && !isPreset
+  const frequencyRef = useRef<HTMLInputElement>(null)
 
   const selected: MedicineResponse | null = row.medicineId
     ? ({ id: row.medicineId, name: row.medicineName } as MedicineResponse)
@@ -292,7 +304,7 @@ export function RxRowEditor({
               <FieldLabel
                 htmlFor={frequencyId}
                 provenance={row.frequency.provenance}
-                hint="When it is taken. 1-0-1 means one in the morning, none at midday, one at night. SOS means only when needed."
+                hint="When it is taken. 1-0-1 means one in the morning, none at midday, one at night; SOS means only when needed. Any other wording — “1 injection at night”, “on day 1 and day 3” — is printed exactly as you type it."
               >
                 Frequency
                 {unitHint && (
@@ -303,11 +315,13 @@ export function RxRowEditor({
               </FieldLabel>
               <ProvenanceField provenance={row.frequency.provenance}>
                 <Input
+                  ref={frequencyRef}
                   id={frequencyId}
                   value={row.frequency.value}
                   invalid={has('frequency') || Boolean(errors[frequencyId])}
-                  placeholder='1-0-1, or "before bed"'
-                  maxLength={128}
+                  placeholder='1-0-1, or "1 injection at night"'
+                  /* 1..64 is the API's declared bound for this column. */
+                  maxLength={64}
                   autoComplete="off"
                   className={cn(TAP_TARGET, provenanceControlClass(row.frequency.provenance))}
                   onChange={(e) => patch({ frequency: entered(e.target.value) })}
@@ -354,6 +368,13 @@ export function RxRowEditor({
               <span lang="bn">{bnSummary}</span>
             </p>
           )}
+          {isCustom && (
+            /* No schedule to decode, so say the one thing that matters: the
+               page will show these words, not a 1-0-1 translation of them. */
+            <p className="text-caption text-text-subtle mt-1.5">
+              Custom wording — printed exactly as typed.
+            </p>
+          )}
 
           <div
             role="group"
@@ -390,6 +411,33 @@ export function RxRowEditor({
                 </button>
               )
             })}
+
+            {/* Everything else is typed, not tapped: an injection schedule,
+                "1 ampoule at night", "day 1 and day 3". This chip is a door
+                into the field rather than a value of its own — it selects what
+                is there so typing replaces it, and shows that free wording is
+                allowed. */}
+            <button
+              type="button"
+              aria-pressed={isCustom}
+              onClick={() => {
+                const input = frequencyRef.current
+                if (!input) return
+                input.focus()
+                input.select()
+              }}
+              className={cn(
+                'min-h-tap text-label inline-flex items-center gap-1.5 rounded-full border border-dashed px-3 lg:min-h-10',
+                'duration-instant ease-standard transition-colors',
+                'focus-visible:ring-accent/35 focus-visible:ring-2 focus-visible:outline-none',
+                isCustom
+                  ? 'border-accent/40 bg-accent-muted text-accent-muted-fg'
+                  : 'border-border bg-surface text-text-muted hover:border-accent hover:bg-accent-muted hover:text-accent-muted-fg',
+              )}
+            >
+              <Pencil aria-hidden className="size-3" />
+              <span>Custom…</span>
+            </button>
           </div>
 
           {/* Instructions and the More toggle share a line the moment there is

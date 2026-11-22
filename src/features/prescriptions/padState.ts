@@ -127,6 +127,11 @@ export const FIELD_IDS = {
   patientLast: 'rx-patient-last',
   patientPhone: 'rx-patient-phone',
   addMedicine: 'rx-add-medicine',
+  vitalsBp: 'rx-vitals-bp',
+  vitalsSpo2: 'rx-vitals-spo2',
+  vitalsPulse: 'rx-vitals-pulse',
+  vitalsHeight: 'rx-vitals-height',
+  vitalsWeight: 'rx-vitals-weight',
   diagnosis: 'rx-diagnosis',
   examinationFindings: 'rx-examination-findings',
   procedure: 'rx-procedure',
@@ -187,7 +192,8 @@ export function describeIssue(issue: RowIssue, draft: RxDraft): string {
       ? `“${label}” is not matched to the formulary`
       : `${label} — no medicine chosen`
   }
-  if (issue.field === 'frequency') return `${label} — how often, e.g. 1-0-1 or SOS`
+  if (issue.field === 'frequency')
+    return `${label} — how often, e.g. 1-0-1, SOS, or a line of your own`
   return `${label} — ${issue.message.toLowerCase()}`
 }
 

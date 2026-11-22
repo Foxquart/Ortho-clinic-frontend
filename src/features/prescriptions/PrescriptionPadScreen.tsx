@@ -22,6 +22,7 @@ import { formatDate, todayIso } from '@/lib/format'
 import { isTypingTarget } from '@/app/useGoToShortcuts'
 import { Button } from '@/components/ui/Button'
 import { DateField } from '@/components/ui/DateField'
+import { Input } from '@/components/ui/Input'
 import { Kbd } from '@/components/ui/Badge'
 import { Card, CardBody, CardHeader } from '@/components/ui/Surface'
 import { DialogRoot, DrawerContent } from '@/components/ui/Dialog'
@@ -110,6 +111,60 @@ const MAX_ROWS = 50
  *     rather than trusted, and anything the parser could not place stays on
  *     screen instead of disappearing.
  */
+type VitalKey = 'vitalsBp' | 'vitalsSpo2' | 'vitalsPulse' | 'vitalsHeight' | 'vitalsWeight'
+
+/**
+ * The five figures he writes in the top-right corner of the paper pad, in his
+ * own order. Free text rather than numbers: a blood pressure is `120/80`, and
+ * he may qualify a reading. Parsing could only lose information.
+ */
+const VITALS: {
+  key: VitalKey
+  id: string
+  label: string
+  hint: string
+  inputMode: 'text' | 'numeric' | 'decimal'
+  /** Mirrors the API column width, so a long qualifier is stopped here, not by a 422. */
+  maxLength?: number
+}[] = [
+  {
+    key: 'vitalsBp',
+    id: FIELD_IDS.vitalsBp,
+    label: 'BP',
+    hint: 'Blood pressure as you write it, for example 120/80. Qualifiers are fine — "140/90 (right arm)".',
+    inputMode: 'text',
+    maxLength: 32,
+  },
+  {
+    key: 'vitalsSpo2',
+    id: FIELD_IDS.vitalsSpo2,
+    label: 'SpO₂',
+    hint: 'Oxygen saturation, per cent.',
+    inputMode: 'numeric',
+  },
+  {
+    key: 'vitalsPulse',
+    id: FIELD_IDS.vitalsPulse,
+    label: 'HR',
+    hint: 'Heart rate, beats per minute.',
+    inputMode: 'numeric',
+  },
+  {
+    key: 'vitalsHeight',
+    id: FIELD_IDS.vitalsHeight,
+    label: 'Height',
+    hint: 'Height in centimetres.',
+    inputMode: 'decimal',
+  },
+  {
+    key: 'vitalsWeight',
+    id: FIELD_IDS.vitalsWeight,
+    label: 'Weight',
+    hint: 'Weight in kilograms.',
+    inputMode: 'decimal',
+  },
+]
+
 /**
  * How each built-in layout section is drawn. The label comes from the layout,
  * so nothing here may name a section in its own wording.
@@ -288,7 +343,8 @@ function PrescriptionPad() {
   }, [])
 
   const setField = useCallback(
-    (key: SectionField) => (next: FieldState<string>) => setDraft((d) => ({ ...d, [key]: next })),
+    (key: SectionField | VitalKey) => (next: FieldState<string>) =>
+      setDraft((d) => ({ ...d, [key]: next })),
     [],
   )
 
@@ -1019,6 +1075,36 @@ function PrescriptionPad() {
               )}
 
               {namedPatient && <RxAllergyRecord patient={draft.patient} status={allergyStatus} />}
+
+              {/* Vitals — the top-right corner of the paper pad, kept on the
+                  patient card because that is where he reads them from. */}
+              <div className="border-border grid grid-cols-2 gap-3 border-t pt-3 sm:grid-cols-3 lg:grid-cols-5">
+                {VITALS.map((vital) => (
+                  <div key={vital.key} className="flex min-w-0 flex-col">
+                    <FieldLabel
+                      htmlFor={vital.id}
+                      provenance={draft[vital.key].provenance}
+                      hint={vital.hint}
+                    >
+                      {vital.label}
+                    </FieldLabel>
+                    <ProvenanceField provenance={draft[vital.key].provenance}>
+                      <Input
+                        id={vital.id}
+                        inputMode={vital.inputMode}
+                        maxLength={vital.maxLength}
+                        placeholder="—"
+                        value={draft[vital.key].value}
+                        className={cn(
+                          TAP_TARGET,
+                          provenanceControlClass(draft[vital.key].provenance),
+                        )}
+                        onChange={(e) => setField(vital.key)(entered(e.target.value))}
+                      />
+                    </ProvenanceField>
+                  </div>
+                ))}
+              </div>
             </CardBody>
           </Card>
 

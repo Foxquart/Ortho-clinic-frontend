@@ -413,6 +413,24 @@ export function patientIssues(patient: RxPatient): RowIssue[] {
  */
 export interface RxDraft {
   patient: RxPatient
+  /**
+   * Vitals as measured AT THIS VISIT, in the doctor's own order: BP, SpO2,
+   * heart rate, height, weight. Strings, not numbers — a blood pressure is
+   * written and read as `120/80`, and he may qualify it (`140/90 right arm`).
+   * Parsing it would only be able to lose information.
+   *
+   * Sent as real columns (`vitals_bp`, `vitals_spo2`, `vitals_pulse_bpm`,
+   * `vitals_height_cm`, `vitals_weight_kg`) — they live on the PRESCRIPTION,
+   * not the patient, because a printed prescription must show what was measured
+   * at that visit and must not change when the patient is weighed again. The
+   * booking dialog can record the same measurements at check-in; the pad keeps
+   * its own copy because the printed page is the record.
+   */
+  vitalsBp: FieldState<string>
+  vitalsSpo2: FieldState<string>
+  vitalsPulse: FieldState<string>
+  vitalsHeight: FieldState<string>
+  vitalsWeight: FieldState<string>
   diagnosis: FieldState<string>
   /** Sent as `examination_findings` — what the doctor found on examining the patient. */
   examinationFindings: FieldState<string>
@@ -550,9 +568,47 @@ function extraPayload(fields: readonly ExtraFieldDraft[]): RxExtraField[] {
   })
 }
 
+/**
+ * The five vitals as the API takes them, for both the create and the preview
+ * body.
+ *
+ * Vitals go to the API as numbers, but the pad holds them as text — a doctor
+ * types "98%" or "72 bpm" as readily as a bare figure. The first integer run is
+ * taken rather than stripping every non-digit: stripping turns "98.6" into 986,
+ * which the API's 0–100 bound would reject as a 422 round-trip. `null` rather
+ * than a guess when what is left does not parse: a wrong SpO2 on a prescription
+ * is worse than an absent one. `vitals_bp` is the exception and is passed
+ * through untouched — "140/90 (right arm)" is legitimate and must survive.
+ *
+ * Height and weight are decimals on the wire and are sent as two-place strings
+ * so no float rounding can creep into a clinical figure.
+ */
+function vitalsPayload(draft: RxDraft) {
+  const whole = (raw: string): number | null => {
+    const digits = raw.match(/\d+/)?.[0]
+    return digits ? Number(digits) : null
+  }
+  const decimal = (raw: string): string | null => {
+    const n = Number.parseFloat(raw.replace(/[^\d.]/g, ''))
+    return Number.isFinite(n) ? n.toFixed(2) : null
+  }
+  return {
+    vitals_bp: draft.vitalsBp.value.trim() || null,
+    vitals_spo2: whole(draft.vitalsSpo2.value),
+    vitals_pulse_bpm: whole(draft.vitalsPulse.value),
+    vitals_height_cm: decimal(draft.vitalsHeight.value),
+    vitals_weight_kg: decimal(draft.vitalsWeight.value),
+  }
+}
+
 export function newDraft(): RxDraft {
   return {
     patient: { ...EMPTY_PATIENT },
+    vitalsBp: blank(''),
+    vitalsSpo2: blank(''),
+    vitalsPulse: blank(''),
+    vitalsHeight: blank(''),
+    vitalsWeight: blank(''),
     diagnosis: blank(''),
     examinationFindings: blank(''),
     chiefComplaint: blank(''),
@@ -663,6 +719,7 @@ export function toPreviewRequest(draft: RxDraft): Record<string, unknown> {
     ...(draft.investigationIds.length > 0 ? { investigation_ids: draft.investigationIds } : {}),
     procedure: text(draft.procedure),
     consult: text(draft.consult),
+    ...vitalsPayload(draft),
     follow_up_date: text(draft.followUpDate),
     /* A row with neither an id nor a typed name is dropped server-side rather
        than printed as an empty line, so unfilled rows cost nothing here. */
@@ -702,6 +759,7 @@ export function toApiRequest(draft: RxDraft, clientRequestId?: string): Record<s
     ...(draft.investigationIds.length > 0 ? { investigation_ids: draft.investigationIds } : {}),
     procedure: text(draft.procedure),
     consult: text(draft.consult),
+    ...vitalsPayload(draft),
     follow_up_date: text(draft.followUpDate),
     ...(clientRequestId ? { client_request_id: clientRequestId } : {}),
     items: draft.rows.map(toApiItem),
@@ -724,7 +782,7 @@ const TEMPLATE_TEXT_FIELDS = [
   ['notes', 'notes'],
 ] as const
 
-/** Anything on the pad a template would overwrite. The patient never counts. */
+/** Anything on the pad a template would overwrite. Patient and vitals never count. */
 export function hasTemplateContent(draft: RxDraft): boolean {
   return (
     draft.rows.length > 0 ||
@@ -738,8 +796,8 @@ export function hasTemplateContent(draft: RxDraft): boolean {
  * Lay a saved template over the pad. Everything it fills is `entered` — the
  * doctor chose it, and can edit it like anything they typed. A field the
  * template leaves empty keeps what the pad already has, and so do the
- * medicine rows when the template has none usable. The patient is never
- * touched.
+ * medicine rows when the template has none usable. Patient and vitals are
+ * never touched.
  *
  * `newKey` is called once per row; call this outside a state updater.
  */
@@ -815,7 +873,7 @@ export interface RepeatSource {
  * "Repeat last prescription": lay a past prescription over the pad through
  * `applyTemplate`, then mark all of it `defaulted` — last visit's decision, not
  * one made today, so it stays flagged "carried over" until the doctor touches
- * it. The patient is never copied.
+ * it. Vitals and patient are never copied (vitals are per-visit).
  *
  * Follow-up keeps the interval it had (visit date to follow-up date), counted
  * from today. Medicines go through `rowFromPrevious`, the same path as

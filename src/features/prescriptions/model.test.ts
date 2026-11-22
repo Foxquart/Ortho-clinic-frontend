@@ -13,6 +13,7 @@ import {
   rowFromPrevious,
   setExtraField,
   shownSections,
+  suggestQuantity,
   templateFromDraft,
   toApiRequest,
   toPreviewRequest,
@@ -48,11 +49,12 @@ const template: PrescriptionTemplateResponse = {
 }
 
 describe('templates', () => {
-  test('apply fills non-patient fields as entered, skips gone medicines, spares the patient', () => {
-    const draft = { ...newDraft(), advice: entered('Rest') }
+  test('apply fills non-patient fields as entered, skips gone medicines, spares patient and vitals', () => {
+    const draft = { ...newDraft(), vitalsBp: entered('120/80'), advice: entered('Rest') }
     let n = 0
     const out = applyTemplate(draft, template, () => `k${++n}`)
     expect(out.patient).toBe(draft.patient)
+    expect(out.vitalsBp).toEqual(entered('120/80'))
     expect(out.advice).toEqual(entered('Rest')) // template has none: kept
     expect(out.diagnosis).toEqual(entered('Osteoarthritis'))
     expect(out.followUpDate.provenance).toBe('entered')
@@ -221,6 +223,59 @@ describe('examination findings and custom sections', () => {
     const draft = ready(newDraft())
     expect(toApiRequest(draft, 'req-1').client_request_id).toBe('req-1')
     expect('client_request_id' in toApiRequest(draft)).toBe(false)
+  })
+
+  test('vitals go out on both bodies, text becoming numbers, blank staying null', () => {
+    const draft = {
+      ...ready(newDraft()),
+      vitalsBp: entered(' 140/90 (right arm) '),
+      vitalsSpo2: entered('98%'),
+      vitalsPulse: entered('72 bpm'),
+      vitalsHeight: entered('170.5'),
+      vitalsWeight: entered('72'),
+    }
+    for (const body of [toApiRequest(draft), toPreviewRequest(draft)]) {
+      expect(body.vitals_bp).toBe('140/90 (right arm)')
+      expect(body.vitals_spo2).toBe(98)
+      expect(body.vitals_pulse_bpm).toBe(72)
+      // Decimals are two-place strings: no float rounding in a clinical figure.
+      expect(body.vitals_height_cm).toBe('170.50')
+      expect(body.vitals_weight_kg).toBe('72.00')
+    }
+
+    // Nothing measured is null, never zero and never a guess.
+    const blank = toApiRequest(ready(newDraft()))
+    expect(blank.vitals_bp).toBeNull()
+    expect(blank.vitals_spo2).toBeNull()
+    expect(blank.vitals_pulse_bpm).toBeNull()
+    expect(blank.vitals_height_cm).toBeNull()
+    expect(blank.vitals_weight_kg).toBeNull()
+  })
+
+  test('a frequency written in words is sent verbatim and suggests no quantity', () => {
+    const draft = {
+      ...ready(newDraft()),
+      rows: [
+        {
+          ...newRow('r'),
+          medicineId: 'm1',
+          frequency: entered('1 injection at night'),
+        },
+      ],
+    }
+    expect(toApiRequest(draft).items).toEqual([
+      {
+        medicine_id: 'm1',
+        frequency: '1 injection at night',
+        duration_days: null,
+        quantity: null,
+        instructions: null,
+        food_timing: null,
+      },
+    ])
+    // No schedule to read, so no pack count is invented for it.
+    expect(suggestQuantity('1 injection at night', 7)).toBeNull()
+    expect(suggestQuantity('1-0-1', 7)).toBe(14)
   })
 
   test('shownSections: layout order, hidden skipped unless filled, orphan customs last', () => {

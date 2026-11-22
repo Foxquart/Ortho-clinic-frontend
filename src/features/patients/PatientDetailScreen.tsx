@@ -112,10 +112,11 @@ function medicineLine(prescription: PrescriptionResponse): string {
 
 /* ------------------------------ last vitals ------------------------------- */
 
-/** Vitals are per-visit columns on the prescription; `schema.ts` does not model them yet. */
+/** Vitals are per-visit columns on the prescription. */
 type RxVitals = {
   vitals_bp?: string | null
   vitals_spo2?: number | null
+  vitals_height_cm?: number | string | null
   vitals_pulse_bpm?: number | null
   vitals_weight_kg?: number | string | null
 }
@@ -125,10 +126,12 @@ function vitalPairs(
   weight: number | string | null | undefined,
   spo2: number | null | undefined,
   pulse: number | null | undefined,
+  height?: number | string | null,
 ): [string, string][] {
   const out: [string, string][] = []
   if (bp) out.push(['BP', bp])
   if (weight != null && weight !== '') out.push(['Wt', `${Number(weight)} kg`])
+  if (height != null && height !== '') out.push(['Ht', `${Number(height)} cm`])
   if (spo2 != null) out.push(['SpO₂', `${spo2}%`])
   if (pulse != null) out.push(['HR', `${pulse}`])
   return out
@@ -141,7 +144,13 @@ function vitalPairs(
 function lastVitals(rxs: PrescriptionResponse[], record: Vitals) {
   for (const rx of rxs) {
     const v = rx as PrescriptionResponse & RxVitals
-    const pairs = vitalPairs(v.vitals_bp, v.vitals_weight_kg, v.vitals_spo2, v.vitals_pulse_bpm)
+    const pairs = vitalPairs(
+      v.vitals_bp,
+      v.vitals_weight_kg,
+      v.vitals_spo2,
+      v.vitals_pulse_bpm,
+      v.vitals_height_cm,
+    )
     if (pairs.length > 0) return { pairs, on: rx.created_at, fromVisit: true }
   }
   const pairs = vitalPairs(record.bp, record.weight_kg, record.spo2, record.pulse_bpm)
