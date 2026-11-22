@@ -365,7 +365,10 @@ export function patientDob(patient: RxPatient): string | null {
  */
 function inlinePatient<T extends string | null>(patient: RxPatient, trim: (v: string) => T) {
   const dob = patientDob(patient)
-  const phone = trim(patient.phone)
+  /* `phone` is a string in the pad's model, but a patient read back from the
+     API can carry null (booked without a number). Never let that reach a
+     `.trim()` — it used to take the whole screen down. */
+  const phone = trim(patient.phone ?? '')
   return {
     first_name: trim(patient.firstName),
     last_name: trim(patient.lastName),
@@ -390,7 +393,7 @@ export function patientIssues(patient: RxPatient): RowIssue[] {
   if (!patient.lastName.trim()) {
     issues.push({ rowKey: 'patient', field: 'medicine', message: 'Last name needed' })
   }
-  const phone = patient.phone.trim()
+  const phone = (patient.phone ?? '').trim()
   if (phone && (phone.length < 6 || phone.length > 20)) {
     issues.push({
       rowKey: 'patient',
@@ -476,6 +479,17 @@ export interface ExtraFieldDraft {
   label: string
   value: FieldState<string>
 }
+
+/**
+ * Comorbidities: a fixed pad field, stored as a custom section so today's API
+ * can print it without a new column.
+ *
+ * It is patient data, not a pad preference — which is why it is excluded from
+ * templates (they are shared across patients) and carried by "repeat last
+ * prescription" (same patient, unchanged conditions).
+ */
+export const COMORBIDITIES_KEY = 'custom:comorbidities'
+export const COMORBIDITIES_LABEL = 'Comorbidities'
 
 /** The pad's value for a custom section, blank when it was never touched. */
 export function extraValue(draft: RxDraft, key: string): FieldState<string> {
@@ -584,20 +598,20 @@ function extraPayload(fields: readonly ExtraFieldDraft[]): RxExtraField[] {
  * so no float rounding can creep into a clinical figure.
  */
 function vitalsPayload(draft: RxDraft) {
-  const whole = (raw: string): number | null => {
-    const digits = raw.match(/\d+/)?.[0]
+  const whole = (raw: string | null | undefined): number | null => {
+    const digits = (raw ?? '').match(/\d+/)?.[0]
     return digits ? Number(digits) : null
   }
-  const decimal = (raw: string): string | null => {
-    const n = Number.parseFloat(raw.replace(/[^\d.]/g, ''))
+  const decimal = (raw: string | null | undefined): string | null => {
+    const n = Number.parseFloat((raw ?? '').replace(/[^\d.]/g, ''))
     return Number.isFinite(n) ? n.toFixed(2) : null
   }
   return {
-    vitals_bp: draft.vitalsBp.value.trim() || null,
-    vitals_spo2: whole(draft.vitalsSpo2.value),
-    vitals_pulse_bpm: whole(draft.vitalsPulse.value),
-    vitals_height_cm: decimal(draft.vitalsHeight.value),
-    vitals_weight_kg: decimal(draft.vitalsWeight.value),
+    vitals_bp: (draft.vitalsBp?.value ?? '').trim() || null,
+    vitals_spo2: whole(draft.vitalsSpo2?.value),
+    vitals_pulse_bpm: whole(draft.vitalsPulse?.value),
+    vitals_height_cm: decimal(draft.vitalsHeight?.value),
+    vitals_weight_kg: decimal(draft.vitalsWeight?.value),
   }
 }
 
@@ -782,12 +796,14 @@ const TEMPLATE_TEXT_FIELDS = [
   ['notes', 'notes'],
 ] as const
 
-/** Anything on the pad a template would overwrite. Patient and vitals never count. */
+/** Anything on the pad a template would overwrite. Patient, vitals and comorbidities never count. */
 export function hasTemplateContent(draft: RxDraft): boolean {
   return (
     draft.rows.length > 0 ||
     draft.followUpDate.value.trim() !== '' ||
-    draft.extraFields.some((f) => f.value.value.trim() !== '') ||
+    draft.extraFields.some(
+      (f) => f.key !== COMORBIDITIES_KEY && f.value.value.trim() !== '',
+    ) ||
     TEMPLATE_TEXT_FIELDS.some(([key]) => draft[key].value.trim() !== '')
   )
 }
@@ -814,7 +830,9 @@ export function applyTemplate(
   // Custom sections: a template value replaces the pad's for the same key, the rest stay.
   for (const extra of template.extra_fields ?? []) {
     const value = extra.value.trim()
-    if (value) {
+    /* Comorbidities are this patient's, never the template's. A shared
+       template must not hand the next patient someone else's diabetes. */
+    if (value && extra.key !== COMORBIDITIES_KEY) {
       next.extraFields = setExtraField(next, extra.key, extra.label, entered(value)).extraFields
     }
   }
@@ -910,6 +928,19 @@ export function applyPrevious(draft: RxDraft, rx: RepeatSource, newKey: () => st
   out.extraFields = out.extraFields.map((f) =>
     draft.extraFields.includes(f) ? f : { ...f, value: defaulted(f.value.value) },
   )
+  /* `applyTemplate` deliberately drops comorbidities (templates are shared
+     between patients). This one is not shared — repeating a patient's last
+     prescription should carry their own conditions, flagged as carried over so
+     the doctor confirms them rather than retypes them. */
+  const previous = (rx.extra_fields ?? []).find((f) => f.key === COMORBIDITIES_KEY)
+  if (previous?.value.trim()) {
+    out.extraFields = setExtraField(
+      out,
+      COMORBIDITIES_KEY,
+      previous.label || COMORBIDITIES_LABEL,
+      defaulted(previous.value),
+    ).extraFields
+  }
   if (rx.investigation_ids?.length) out.investigationIds = [...rx.investigation_ids]
   if (rx.items.length > 0) {
     out.rows = rx.items.map((item) =>
@@ -943,7 +974,9 @@ export function templateFromDraft(draft: RxDraft, name: string): PrescriptionTem
     chief_complaint: text(draft.chiefComplaint),
     diagnosis: text(draft.diagnosis),
     examination_findings: text(draft.examinationFindings),
-    extra_fields: extraPayload(draft.extraFields),
+    /* Comorbidities are the patient's, not the pad's: a template is reused on
+       other people, so it must not carry them. */
+    extra_fields: extraPayload(draft.extraFields.filter((f) => f.key !== COMORBIDITIES_KEY)),
     advice: text(draft.advice),
     investigations: text(draft.investigations),
     procedure: text(draft.procedure),

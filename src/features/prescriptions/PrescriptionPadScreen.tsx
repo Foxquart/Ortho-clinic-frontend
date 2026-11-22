@@ -72,6 +72,8 @@ import {
   applyPrevious,
   applyTemplate,
   canSubmitDraft,
+  COMORBIDITIES_KEY,
+  COMORBIDITIES_LABEL,
   draftIssues,
   entered,
   extraValue,
@@ -290,7 +292,14 @@ function PrescriptionPad() {
      picker falls back to the built-in list and no ids are sent. */
   const investigations = useInvestigations()
   const investigationOptions = investigations.options
-  const sections = useMemo(() => shownSections(draft, layout), [draft, layout])
+  const sections = useMemo(
+    () => shownSections(draft, layout).filter((s) => s.key !== COMORBIDITIES_KEY),
+    [draft, layout],
+  )
+  /* Shown right under the patient card, always. If the doctor already made a
+     custom section with this key, its value lives here rather than in the grid:
+     same key, same data, one field. */
+  const comorbidities = extraValue(draft, COMORBIDITIES_KEY)
   /* What leaves the pad: custom values re-stamped with the labels on screen. */
   const outgoing = useMemo(() => withLayoutLabels(draft, layout), [draft, layout])
   const [rowMeta, setRowMeta] = useState<RowMetaMap>({})
@@ -448,10 +457,14 @@ function PrescriptionPad() {
     setDraft((d) => {
       if (d.patient.id !== record.id) return d
       const allergies = (record.allergies ?? []).filter(Boolean)
+      /* The API allows a null phone (walk-ins booked without one). The pad's
+         model is a string, so normalise at the boundary — otherwise the very
+         first `trim()` on this draft throws and the screen fails to render. */
+      const phone = record.phone ?? ''
       const unchanged =
         d.patient.firstName === record.first_name &&
         d.patient.lastName === record.last_name &&
-        d.patient.phone === record.phone &&
+        d.patient.phone === phone &&
         d.patient.allergies.length === allergies.length &&
         d.patient.allergies.every((a, i) => a === allergies[i])
       if (unchanged) return d
@@ -461,7 +474,7 @@ function PrescriptionPad() {
           id: record.id,
           firstName: record.first_name,
           lastName: record.last_name,
-          phone: record.phone,
+          phone,
           allergies,
         },
       }
@@ -1038,9 +1051,10 @@ function PrescriptionPad() {
       {/*
         Below 1400px the column wrappers are `display: contents`, so every card is
         a direct flex item of this container and the explicit `order-N`s carry
-        the single-column reading order: patient, clinical, advice, allergy,
-        medicines, dictation, notice. Medicines come AFTER the narrative form —
-        what is wrong is established before what is prescribed for it.
+        the single-column reading order: patient, comorbidities, clinical,
+        advice, allergy, medicines, dictation, notice. Medicines come AFTER the
+        narrative form — what is wrong is established before what is prescribed
+        for it.
 
         From 1400px up the wrappers become real columns: the entire form on the
         left, and on the right the live preview of the printed page.
@@ -1108,12 +1122,34 @@ function PrescriptionPad() {
             </CardBody>
           </Card>
 
+          {/* Comorbidities sit between the patient and the complaint: they are
+              read before the visit's own findings, and they change what may be
+              prescribed. Fixed — not a layout section — because every
+              prescription needs the line, but still a `custom:` field so the
+              printed page and templates treat it like any other section. */}
+          <Card className="order-2">
+            <CardBody>
+              <RxNarrativeField
+                id={extraFieldId(COMORBIDITIES_KEY)}
+                label={COMORBIDITIES_LABEL}
+                labelHint="Conditions the patient already lives with — diabetes, hypertension, asthma, thyroid disease, past heart attack or stroke, kidney disease. Printed under the patient's name so the chemist sees it before dispensing."
+                field={comorbidities}
+                onChange={(next) =>
+                  setDraft((d) => setExtraField(d, COMORBIDITIES_KEY, COMORBIDITIES_LABEL, next))
+                }
+                rows={2}
+                maxLength={4000}
+                error={serverErrors[extraFieldId(COMORBIDITIES_KEY)]}
+              />
+            </CardBody>
+          </Card>
+
           {/* --------------------------- sections ---------------------------- */}
           {/* The doctor's own layout: order, labels and visibility come from
               `GET /prescription-layout`; see `shownSections` for what counts
               as shown. */}
           {(sections.length > 0 || layoutQuery.isError) && (
-            <Card className="order-2">
+            <Card className="order-3">
               <CardBody className="grid gap-4 sm:grid-cols-2">
                 {sections.map(renderSection)}
                 {layoutQuery.isError && (

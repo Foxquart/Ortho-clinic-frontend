@@ -1,5 +1,14 @@
 import { describe, expect, test } from 'bun:test'
-import { applyPrevious, blank, canSubmitDraft, entered, newDraft, type RepeatSource } from './model'
+import {
+  applyPrevious,
+  blank,
+  canSubmitDraft,
+  COMORBIDITIES_KEY,
+  COMORBIDITIES_LABEL,
+  entered,
+  newDraft,
+  type RepeatSource,
+} from './model'
 
 const rx: RepeatSource = {
   patient_id: 'p1',
@@ -47,5 +56,20 @@ describe('repeat last prescription', () => {
         patient: { ...out.patient, firstName: 'A', lastName: 'B', phone: '' },
       }),
     ).toBe(true)
+  })
+
+  test('carries the patient’s own comorbidities, flagged as carried over', () => {
+    const source: RepeatSource = {
+      ...rx,
+      extra_fields: [{ key: COMORBIDITIES_KEY, label: COMORBIDITIES_LABEL, value: 'T2DM, HTN' }],
+    }
+    const out = applyPrevious(newDraft(), source, () => 'k')
+    expect(out.extraFields).toEqual([
+      {
+        key: COMORBIDITIES_KEY,
+        label: COMORBIDITIES_LABEL,
+        value: { value: 'T2DM, HTN', provenance: 'defaulted' },
+      },
+    ])
   })
 })

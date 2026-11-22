@@ -484,7 +484,11 @@ export interface PatientResponse {
   last_name: string
   date_of_birth: DateString | null
   gender: Gender | null
-  phone: string
+  /**
+   * Null for a walk-in booked without a number. Never assume a string: the
+   * pad, the patient card and the appointment dialog all read this.
+   */
+  phone: string | null
   email: string | null
   address: string | null
   city: string | null
@@ -521,7 +525,8 @@ export interface PatientSummary {
   id: UUID
   first_name: string
   last_name: string
-  phone: string
+  /** Null when the patient was booked without a number. */
+  phone: string | null
   email: string | null
 }
 

@@ -166,6 +166,30 @@ The pad's own `maxLength` is now 64 to match the declared bound.
 
 ---
 
+## 1b. Comorbidities
+
+The pad now shows a fixed **Comorbidities** field directly under the patient
+block (conditions the patient already has). It needs no new endpoint and no new
+column today: it travels in `extra_fields` as
+
+```json
+{ "key": "custom:comorbidities", "label": "Comorbidities", "value": "T2DM, HTN" }
+```
+
+which you already store and print. Two things to check on your side:
+
+- Print `custom:comorbidities` immediately after the patient block and before
+  the chief complaint, not with the trailing custom sections. It is a fixed
+  line on every prescription and the chemist reads it before dispensing.
+- A prescription may now carry this field even though the layout never
+  mentions it. Do not reject unknown `custom:` keys.
+
+A dedicated `comorbidities TEXT` column on `prescriptions` would be the cleaner
+long-term home (queryable, and shown on the patient timeline). Not required for
+this release; say the word and we will send `comorbidities` alongside the field.
+
+---
+
 ## 2. Optional phone
 
 ### `PatientUpsert.phone`
@@ -182,6 +206,11 @@ a patient can be booked without one.
 
 The patient table's `phone` is currently required and unique. If a patient with
 no phone is created through the inline path, the row needs a place to go.
+
+The frontend now expects `phone` to be **null**, not `""`, on reads
+(`PatientResponse`, `PatientSearchResult`, `PatientSummary`). That is what it
+gets when a patient is booked without a number, and every screen tolerates it —
+a null phone hid a real crash for one day because the old types said `string`.
 
 Recommended:
 

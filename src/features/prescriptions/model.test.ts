@@ -4,6 +4,8 @@ import {
   applyPrevious,
   applyTemplate,
   blank,
+  COMORBIDITIES_KEY,
+  COMORBIDITIES_LABEL,
   entered,
   extraValue,
   hasTemplateContent,
@@ -276,6 +278,43 @@ describe('examination findings and custom sections', () => {
     // No schedule to read, so no pack count is invented for it.
     expect(suggestQuantity('1 injection at night', 7)).toBeNull()
     expect(suggestQuantity('1-0-1', 7)).toBe(14)
+  })
+
+  test('a walk-in read back with a null phone cannot crash the pad', () => {
+    const draft = {
+      ...newDraft(),
+      patient: {
+        ...newDraft().patient,
+        firstName: 'Ana',
+        lastName: 'Roy',
+        /* The API now allows a null phone. The pad's model types it as a
+           string, so a payload can still hand us null at runtime — and this
+           used to take the whole screen down on the first `.trim()`. */
+        phone: null as unknown as string,
+      },
+    }
+    expect(patientIssues(draft.patient)).toEqual([])
+    const previewed = toPreviewRequest(draft)
+    expect('phone' in (previewed.patient as Record<string, unknown>)).toBe(false)
+  })
+
+  test('comorbidities are patient data: a template never carries them', () => {
+    const draft = setExtraField(
+      newDraft(),
+      COMORBIDITIES_KEY,
+      COMORBIDITIES_LABEL,
+      entered('T2DM, HTN'),
+    )
+    // Not saved with a template...
+    expect(templateFromDraft(draft, 'Knee OA').extra_fields).toEqual([])
+    // ...and not something a template alone makes worth saving.
+    expect(hasTemplateContent(draft)).toBe(false)
+    // ...and a template that already carries one does not paste it onto the pad.
+    const withIt = {
+      ...template,
+      extra_fields: [{ key: COMORBIDITIES_KEY, label: COMORBIDITIES_LABEL, value: 'HTN' }],
+    }
+    expect(applyTemplate(newDraft(), withIt, () => 'k').extraFields).toEqual([])
   })
 
   test('shownSections: layout order, hidden skipped unless filled, orphan customs last', () => {

@@ -225,7 +225,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
                         {p.first_name} {p.last_name}
                       </span>
                       <span className="shrink-0 font-mono text-caption text-text-subtle">
-                        {p.phone}
+                        {p.phone ?? ''}
                       </span>
                     </Command.Item>
                   ))}

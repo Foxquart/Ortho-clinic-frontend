@@ -368,7 +368,9 @@ export function BookAppointmentDialog({
                 items={patients.data ?? []}
                 loading={patients.isFetching}
                 getKey={(item) => item.id}
-                getLabel={(item) => `${fullName(item.first_name, item.last_name)} · ${item.phone}`}
+                getLabel={(item) =>
+                  `${fullName(item.first_name, item.last_name)} · ${item.phone ?? 'no phone'}`
+                }
                 placeholder={adding ? 'New patient — filling in below' : 'Search by name or phone…'}
                 searchPlaceholder="Name or phone…"
                 emptyMessage={
@@ -401,7 +403,7 @@ export function BookAppointmentDialog({
                       {fullName(item.first_name, item.last_name)}
                     </span>
                     <span className="truncate text-caption text-text-muted" data-numeric>
-                      {item.phone}
+                      {item.phone ?? 'no phone'}
                     </span>
                   </span>
                 )}

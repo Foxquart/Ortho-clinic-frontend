@@ -81,6 +81,21 @@ regardless of the machine's locale.
    wrapper now scrolls whenever the page does not fit, with the fit scale
    reserving the scrollbar gutter so 1:1 cannot inherit a sideways scrollbar.
 
+8. **Comorbidities is fixed, not a layout section.** It sits between the patient
+   block and the complaint because it is read before the visit's own findings
+   and it changes what may be prescribed. It travels as
+   `custom:comorbidities` in `extra_fields`, so today's API stores and prints
+   it without a new column, and templates and "repeat last prescription" treat
+   it like any other section. A real `comorbidities` column is the cleaner
+   long-term home and is noted in the backend guide.
+
+9. **A null phone is a value, not an error.** Making phone optional at booking
+   means the API returns `phone: null`, and the pad was feeding that into
+   `draft.patient.phone` — the first `trim()` threw and the whole screen fell
+   into the route error. Types now say `string | null` on the patient shapes,
+   every boundary normalises to `''`, the model's phone helpers tolerate null,
+   and a regression test covers the preview request.
+
 ## Backend contract (summary; full guide in `docs/BACKEND_BOOKING_VITALS.md`)
 
 - `POST /appointments`: accept optional `vitals_bp` (≤32 chars),

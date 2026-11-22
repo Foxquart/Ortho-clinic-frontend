@@ -348,13 +348,15 @@ export function PatientDetailScreen() {
                         <span aria-hidden className="text-text-subtle">
                           ·
                         </span>
-                        <a
-                          href={`tel:${patient.phone}`}
-                          data-numeric
-                          className="text-text -my-1 py-1 font-mono underline-offset-4 hover:underline"
-                        >
-                          {patient.phone}
-                        </a>
+                        {patient.phone && (
+                          <a
+                            href={`tel:${patient.phone}`}
+                            data-numeric
+                            className="text-text -my-1 py-1 font-mono underline-offset-4 hover:underline"
+                          >
+                            {patient.phone}
+                          </a>
+                        )}
                       </p>
                     </>
                   )

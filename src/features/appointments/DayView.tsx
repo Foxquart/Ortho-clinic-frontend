@@ -250,8 +250,8 @@ function BookingRow({
           {name}
         </Link>
         <p className="truncate text-caption text-text-muted">
-          <span data-numeric>{patient.phone}</span>
-          {appointment.reason && (
+          {patient.phone && <span data-numeric>{patient.phone}</span>}
+          {patient.phone && appointment.reason && (
             <>
               <span aria-hidden className="mx-1.5 text-text-subtle">
                 ·

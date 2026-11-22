@@ -216,7 +216,7 @@ function fromPatient(patient: PatientResponse): FormValues {
   return {
     first_name: patient.first_name,
     last_name: patient.last_name,
-    phone: patient.phone,
+    phone: patient.phone ?? '',
     age_years: age ? String(age.years) : '',
     age_months: age ? String(age.months) : '',
     gender: patient.gender ?? '',

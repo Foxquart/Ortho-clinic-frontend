@@ -84,13 +84,15 @@ export function PatientRow({
               </span>
             </span>
           )}
-          <a
-            href={`tel:${patient.phone}`}
-            data-numeric
-            className="text-text-muted hover:text-text relative z-10 -my-1.5 py-1.5 font-mono underline-offset-4 hover:underline"
-          >
-            {patient.phone}
-          </a>
+          {patient.phone && (
+            <a
+              href={`tel:${patient.phone}`}
+              data-numeric
+              className="text-text-muted hover:text-text relative z-10 -my-1.5 py-1.5 font-mono underline-offset-4 hover:underline"
+            >
+              {patient.phone}
+            </a>
+          )}
         </p>
 
         {/* Phone width: last visit and visit count as one quiet line. */}

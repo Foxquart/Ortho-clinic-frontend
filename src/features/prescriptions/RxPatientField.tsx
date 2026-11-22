@@ -205,7 +205,7 @@ export function RxPatientField({
               id: p.id,
               firstName: p.first_name,
               lastName: p.last_name,
-              phone: p.phone,
+              phone: p.phone ?? '',
               allergies: (p.allergies ?? []).filter(Boolean),
             })
           }
@@ -214,7 +214,7 @@ export function RxPatientField({
           items={items}
           loading={searching ? results.isFetching : browse.isFetching}
           getKey={(p) => p.id}
-          getLabel={(p) => `${fullName(p.first_name, p.last_name)} · ${p.phone}`}
+          getLabel={(p) => `${fullName(p.first_name, p.last_name)} · ${p.phone ?? 'no phone'}`}
           invalid={Boolean(errors[FIELD_IDS.patient])}
           className={TAP_TARGET}
           placeholder={
@@ -236,7 +236,9 @@ export function RxPatientField({
           renderItem={(p) => (
             <span className="flex items-baseline justify-between gap-3">
               <span className="text-text truncate">{fullName(p.first_name, p.last_name)}</span>
-              <span className="text-caption text-text-subtle shrink-0 font-mono">{p.phone}</span>
+              <span className="text-caption text-text-subtle shrink-0 font-mono">
+                {p.phone ?? 'no phone'}
+              </span>
             </span>
           )}
           footer={
