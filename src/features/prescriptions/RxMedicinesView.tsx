@@ -60,7 +60,8 @@ function Field({
  * visible without a horizontal gesture. From `sm` up the table is exactly what
  * it always was, because on a desktop the aligned columns ARE the feature.
  *
- * Read-only by construction — prescriptions are append-only over HTTP.
+ * Read-only by construction — this is the saved record. Corrections happen on
+ * the pad, which saves the whole prescription back through a PATCH.
  */
 export function RxMedicinesView({ items }: { items: PrescriptionItemResponse[] }) {
   // `sort_order` is the doctor's own ordering; the array order is not promised.

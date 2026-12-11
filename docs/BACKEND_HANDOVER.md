@@ -120,7 +120,7 @@ and is stored inside `PatientResponse.medical_history.vitals`. That is the
 patient's *latest known* vitals. It is the wrong home for this: a printed
 prescription must show what was measured **at that visit**, and it must not
 change retroactively when the patient is weighed again next month. A
-prescription is an immutable clinical document — the vitals belong on it.
+prescription records one consultation — the vitals belong on it.
 
 ### 5.2 Model — `app/models/prescription.py`
 

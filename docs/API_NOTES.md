@@ -414,9 +414,11 @@ field ("Mono 16-bit WAV, or raw PCM") and per-request `language_code` /
 201** — with no declared size or MIME restriction.
 
 **`PrescriptionStatus` has a `voided` value with no way to reach it.** There is
-no `POST /prescriptions/{id}/void`, no PATCH, no DELETE. Prescriptions are
-append-only over HTTP. Relatedly, `PrescriptionResponse.version` exists (an
-integer) but nothing in the API produces a second version.
+no `POST /prescriptions/{id}/void` and no DELETE; a saved prescription is never
+removed. `PATCH /prescriptions/{id}` now corrects the clinical body of an
+*active* prescription in place (replacing its medicine lines) and returns `409`
+for a voided one. `PrescriptionResponse.version` is the patient's Nth
+prescription, not a revision counter, so it does not change on an edit.
 
 **`AuditAction` includes `void` and `print`** — actions with no corresponding
 mutation endpoint (`print` is a GET; `void` has none at all).

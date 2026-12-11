@@ -476,7 +476,8 @@ export function RxPatientIdentity({
   patient: RxPatient
   /** The loaded patient record, once it has arrived. Absent for a walk-in. */
   record?: PatientResponse | null
-  onClear: () => void
+  /** Omitted when the patient cannot be changed (editing a saved prescription). */
+  onClear?: () => void
 }) {
   const name = `${patient.firstName} ${patient.lastName}`.trim()
   if (!name && !patient.phone) return null
@@ -517,9 +518,11 @@ export function RxPatientIdentity({
         ) : (
           <span className="text-text-subtle">New record — created when you print</span>
         )}
-        <Button variant="ghost" size="sm" className={cn(TAP_TARGET, 'ml-auto')} onClick={onClear}>
-          Change patient
-        </Button>
+        {onClear && (
+          <Button variant="ghost" size="sm" className={cn(TAP_TARGET, 'ml-auto')} onClick={onClear}>
+            Change patient
+          </Button>
+        )}
       </div>
       {patient.id && record && (!record.date_of_birth || !record.gender) && (
         <FillDemographics record={record} />

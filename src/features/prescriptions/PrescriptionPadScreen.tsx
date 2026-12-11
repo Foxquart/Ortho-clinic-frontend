@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowLeft,
@@ -11,14 +11,16 @@ import {
   Plus,
   Printer,
   Save,
+  X,
 } from 'lucide-react'
 import { toast } from 'sonner'
-import { API_BASE_URL, apiGet, apiPost, resolveApiUrl } from '@/api/http'
+import { API_BASE_URL, apiGet, apiPatch, apiPost, resolveApiUrl } from '@/api/http'
 import { endpoints } from '@/api/endpoints'
 import { toApiError } from '@/api/errors'
 import { qk } from '@/lib/query'
 import { cn } from '@/lib/cn'
 import { formatDate, todayIso } from '@/lib/format'
+import { useAuth } from '@/app/AuthProvider'
 import { isTypingTarget } from '@/app/useGoToShortcuts'
 import { Button } from '@/components/ui/Button'
 import { DateField } from '@/components/ui/DateField'
@@ -67,6 +69,7 @@ import {
   rowFieldId,
   type RowMetaMap,
 } from './padState'
+import { clearDraft, draftHasContent, loadDraft, saveDraft } from './draftStorage'
 import {
   allergyConflicts,
   applyPrevious,
@@ -74,6 +77,7 @@ import {
   canSubmitDraft,
   COMORBIDITIES_KEY,
   COMORBIDITIES_LABEL,
+  draftFromPrescription,
   draftIssues,
   entered,
   extraValue,
@@ -264,21 +268,54 @@ const printUrl = (id: string) =>
  */
 export function PrescriptionPadScreen() {
   const { state } = useLocation()
-  return <PrescriptionPad key={(state as { pad?: string } | null)?.pad} />
+  const { prescriptionId } = useParams<{ prescriptionId?: string }>()
+  /* A new pad remounts on every "New prescription" click; an edit remounts per
+     prescription. The key is what resets the lock, the idempotency key and
+     every field. */
+  return (
+    <PrescriptionPad
+      key={`${prescriptionId ?? 'new'}:${(state as { pad?: string } | null)?.pad ?? ''}`}
+      editId={prescriptionId ?? null}
+    />
+  )
 }
 
-function PrescriptionPad() {
+function PrescriptionPad({ editId }: { editId: string | null }) {
   const [params, setParams] = useSearchParams()
   const { state: locationState } = useLocation()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
+  const { user } = useAuth()
 
-  const [draft, setDraft] = useState<RxDraft>(() => newDraft())
+  const patientIdParam = params.get('patientId')
+  const fromParam = params.get('from')
+
+  /* An editable prescription, when this pad is correcting one. */
+  const editSource = useQuery({
+    queryKey: qk.prescriptions.detail(editId ?? ''),
+    queryFn: () => apiGet<PrescriptionDetailResponse>(endpoints.prescriptions.byId(editId ?? '')),
+    enabled: Boolean(editId),
+    staleTime: 0,
+  })
+
+  /* An autosaved draft from this device, if one belongs here. A repeat flow
+     (?from=) is intentionally a fresh pad, and a draft for a different patient
+     must not be laid over the one in the URL. */
+  const [stored] = useState(() => {
+    if (fromParam) return null
+    const candidate = loadDraft(user?.id ?? null, editId)
+    if (!candidate) return null
+    const draftPatient = candidate.draft.patient.id
+    if (patientIdParam && draftPatient && draftPatient !== patientIdParam) return null
+    return candidate
+  })
+
+  const [draft, setDraft] = useState<RxDraft>(() => stored?.draft ?? newDraft())
   /* One id per draft, sent with every attempt to save it: if the answer to a
      save is lost (timeout, dropped connection) the retry carries the same id,
      so the API hands back the prescription it already wrote instead of a
-     second one. */
-  const [clientRequestId] = useState(newClientRequestId)
+     second one. Restoring a draft restores its key too — a reload is a retry. */
+  const [clientRequestId] = useState(() => stored?.clientRequestId ?? newClientRequestId())
   /* Set by a successful save and never cleared: this pad has been written. */
   const [saved, setSaved] = useState<{ id: string; number: string } | null>(null)
   /* True from the moment a save starts until it fails. A ref, not state, so a
@@ -302,7 +339,11 @@ function PrescriptionPad() {
   const comorbidities = extraValue(draft, COMORBIDITIES_KEY)
   /* What leaves the pad: custom values re-stamped with the labels on screen. */
   const outgoing = useMemo(() => withLayoutLabels(draft, layout), [draft, layout])
-  const [rowMeta, setRowMeta] = useState<RowMetaMap>({})
+  const [rowMeta, setRowMeta] = useState<RowMetaMap>(() => stored?.rowMeta ?? {})
+  /* "Draft restored from <time>" — shown once, dismissable, so a doctor who
+     reloads knows the pad came back and did not silently merge two visits. */
+  const [restoredAt, setRestoredAt] = useState<string | null>(stored?.savedAt ?? null)
+  const [draftSavedAt, setDraftSavedAt] = useState<string | null>(null)
   const [quickAdd, setQuickAdd] = useState(false)
   /* The value is unread with the dictation panel commented out, but the
      setter is not: `ingestDictation` still files unparsed lines here when a
@@ -339,7 +380,6 @@ function PrescriptionPad() {
   }, [])
   useEffect(() => () => barObserver.current?.disconnect(), [])
 
-  const patientIdParam = params.get('patientId')
   // DICTATION-PANEL: const dictateOnArrival = params.get('dictate') === '1'
   // `?focus=patient` is how the home screen's "Type a prescription" card asks
   // the pad to open on the one field that starts every prescription.
@@ -431,6 +471,59 @@ function PrescriptionPad() {
       return next
     })
   }, [])
+
+  /* ---------------------------- edit + autosave --------------------------- */
+
+  /* A restored edit draft already holds the doctor's unsaved changes, so the
+     server copy must not be laid over it. */
+  const editHydrated = useRef(Boolean(editId && stored))
+
+  useEffect(() => {
+    if (!editId || !editSource.data || editHydrated.current) return
+    editHydrated.current = true
+    setDraft(draftFromPrescription(editSource.data, nextRowKey))
+    setRowMeta({})
+  }, [editId, editSource.data])
+
+  useEffect(() => {
+    if (editSource.isError)
+      toast.error("Couldn't load that prescription — open it from the list and try again.")
+  }, [editSource.isError])
+
+  /* Autosave the pad to this device, debounced so a fast typist writes once
+     after they pause rather than on every keystroke. The real record is still
+     only created by Save; this is the reload safety net. */
+  useEffect(() => {
+    if (saved || fromParam) return
+    if (editId && !editSource.data) return
+    if (!draftHasContent(draft)) return
+
+    const timer = window.setTimeout(() => {
+      saveDraft({
+        userId: user?.id ?? null,
+        editId,
+        clientRequestId,
+        draft,
+        rowMeta,
+      })
+      setDraftSavedAt(new Date().toISOString())
+    }, 700)
+    return () => window.clearTimeout(timer)
+  }, [draft, rowMeta, saved, editId, editSource.data, user?.id, clientRequestId, fromParam])
+
+  const discardStoredDraft = useCallback(() => {
+    clearDraft(user?.id ?? null, editId)
+    setRestoredAt(null)
+    setDraftSavedAt(null)
+    if (editId) {
+      if (editSource.data) setDraft(draftFromPrescription(editSource.data, nextRowKey))
+      return
+    }
+    const fresh = newDraft()
+    if (patientIdParam) fresh.patient = { ...fresh.patient, id: patientIdParam }
+    setDraft(fresh)
+    setRowMeta({})
+  }, [user?.id, editId, editSource.data, patientIdParam])
 
   /* ------------------------------- patient -------------------------------- */
 
@@ -542,7 +635,6 @@ function PrescriptionPad() {
 
   // "Repeat last prescription" on the patient screen lands here. Everything but
   // vitals and patient is carried over, once, onto an untouched pad.
-  const fromParam = params.get('from')
   const repeatSource = useQuery({
     queryKey: qk.prescriptions.detail(fromParam ?? ''),
     queryFn: () =>
@@ -790,13 +882,26 @@ function PrescriptionPad() {
       setServerErrors({})
       let created: PrescriptionDetailResponse | undefined
       try {
-        created = await apiPost<PrescriptionDetailResponse>(
-          endpoints.prescriptions.create,
-          toApiRequest(outgoing, clientRequestId),
-        )
+        created = editId
+          ? await apiPatch<PrescriptionDetailResponse>(
+              endpoints.prescriptions.update(editId),
+              toApiRequest(outgoing),
+            )
+          : await apiPost<PrescriptionDetailResponse>(
+              endpoints.prescriptions.create,
+              toApiRequest(outgoing, clientRequestId),
+            )
         setSaved({ id: created.id, number: created.prescription_number })
+        /* The record (or the correction) is on the server now. The local
+           draft has done its job and must not reappear on the next pad. */
+        clearDraft(user?.id ?? null, editId)
+        setRestoredAt(null)
+        setDraftSavedAt(null)
 
         void queryClient.invalidateQueries({ queryKey: qk.prescriptions.all() })
+        if (editId) {
+          void queryClient.invalidateQueries({ queryKey: qk.prescriptions.detail(editId) })
+        }
         void queryClient.invalidateQueries({ queryKey: qk.patients.all() })
         void queryClient.invalidateQueries({ queryKey: qk.dashboard.summary() })
 
@@ -807,7 +912,9 @@ function PrescriptionPad() {
           window.open(printUrl(created.id), '_blank', 'noopener')
         }
         toast.success(
-          `${created.prescription_number} saved${draft.patient.id ? '' : ' — patient record created'}`,
+          editId
+            ? `${created.prescription_number} updated`
+            : `${created.prescription_number} saved${draft.patient.id ? '' : ' — patient record created'}`,
         )
         navigate(`/prescriptions/${created.id}`, { replace: true })
       } catch (error) {
@@ -825,7 +932,17 @@ function PrescriptionPad() {
         setSubmitting(false)
       }
     },
-    [clientRequestId, draft, focusFirstProblem, navigate, outgoing, queryClient, ready],
+    [
+      clientRequestId,
+      draft,
+      editId,
+      focusFirstProblem,
+      navigate,
+      outgoing,
+      queryClient,
+      ready,
+      user?.id,
+    ],
   )
 
   /* ------------------------------ shortcuts ------------------------------- */
@@ -998,6 +1115,30 @@ function PrescriptionPad() {
         ? 'unknown'
         : 'known'
 
+  /* An edit whose record has not arrived yet. Never draw an empty pad over a
+     prescription the doctor asked to correct — a typed note would be silently
+     replaced the moment the fetch lands. A restored local draft is the one
+     exception: it already holds what they last typed. */
+  if (editId && !stored && !editSource.data) {
+    return (
+      <div className="mx-auto flex max-w-3xl flex-col items-center gap-2 px-4 py-20 text-center">
+        {editSource.isError ? (
+          <>
+            <p className="text-body text-text">This prescription could not be loaded.</p>
+            <p className="text-caption text-text-muted">
+              It may have been removed, or the connection dropped.
+            </p>
+            <Button variant="secondary" className="mt-2" asChild>
+              <Link to={`/prescriptions/${editId}`}>Back to the prescription</Link>
+            </Button>
+          </>
+        ) : (
+          <p className="text-body text-text">Loading prescription…</p>
+        )}
+      </div>
+    )
+  }
+
   return (
     /* From 1400px the page itself stops scrolling: the shell is exactly one
        viewport tall and the form column scrolls inside it, so the preview
@@ -1012,11 +1153,18 @@ function PrescriptionPad() {
           className={TAP_ICON}
           aria-label="Back to prescriptions"
         >
-          <Link to="/prescriptions">
+          <Link to={editId ? `/prescriptions/${editId}` : '/prescriptions'}>
             <ArrowLeft aria-hidden className="size-4" />
           </Link>
         </Button>
-        <h1 className="text-title text-text font-semibold tracking-tight">New prescription</h1>
+        <h1 className="text-title text-text font-semibold tracking-tight">
+          {editId ? 'Edit prescription' : 'New prescription'}
+        </h1>
+        {editId && editSource.data && (
+          <span className="text-caption text-text-subtle font-mono">
+            {editSource.data.prescription_number}
+          </span>
+        )}
         <CustomizeLayoutButton className="max-sm:ml-auto" />
         <p className="text-caption text-text-subtle ml-auto hidden items-center gap-3 sm:flex">
           <span className="flex items-center gap-1">
@@ -1048,6 +1196,33 @@ function PrescriptionPad() {
         </div>
       )}
 
+      {/* A restored autosave is never silent: the doctor must know the pad came
+          back from this device, and must be able to throw it away. */}
+      {restoredAt && !saved && (
+        <div
+          role="status"
+          className="border-accent/30 bg-accent-muted text-accent-muted-fg text-body flex flex-wrap items-start gap-x-3 gap-y-2 rounded-lg border px-4 py-3 min-[1400px]:shrink-0"
+        >
+          <History aria-hidden className="mt-0.5 size-4 shrink-0" />
+          <p className="min-w-0 flex-1">
+            Restored the unsaved draft from this device, last written{' '}
+            <span className="font-medium">{new Date(restoredAt).toLocaleString('en-IN')}</span>. Save
+            it, or discard it and start again.
+          </p>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={discardStoredDraft}
+            /* Before the server copy arrives there is nothing to fall back to,
+               so discarding would only be undone by the next autosave. */
+            disabled={Boolean(editId && !editSource.data)}
+            iconLeft={<X className="size-4" />}
+          >
+            Discard draft
+          </Button>
+        </div>
+      )}
+
       {/*
         Below 1400px the column wrappers are `display: contents`, so every card is
         a direct flex item of this container and the explicit `order-N`s carry
@@ -1072,20 +1247,32 @@ function PrescriptionPad() {
           {/* ---------------------------- patient ---------------------------- */}
           <Card className="order-1">
             <CardBody className="flex flex-col gap-3">
-              <RxPatientField
-                patient={draft.patient}
-                onChange={setPatient}
-                quickAdd={quickAdd}
-                onQuickAddChange={setQuickAdd}
-                errors={serverErrors}
-              />
+              {editId ? (
+                /* Editing corrects the record for the patient it was written
+                   for. Moving it to someone else would be a new medical record,
+                   not a correction. */
+                <div className="flex flex-col gap-1">
+                  <span className="text-micro text-text-muted uppercase">Patient</span>
+                  <RxPatientIdentity patient={draft.patient} record={patientRecord.data} />
+                </div>
+              ) : (
+                <>
+                  <RxPatientField
+                    patient={draft.patient}
+                    onChange={setPatient}
+                    quickAdd={quickAdd}
+                    onQuickAddChange={setQuickAdd}
+                    errors={serverErrors}
+                  />
 
-              {namedPatient && (
-                <RxPatientIdentity
-                  patient={draft.patient}
-                  record={patientRecord.data}
-                  onClear={clearPatient}
-                />
+                  {namedPatient && (
+                    <RxPatientIdentity
+                      patient={draft.patient}
+                      record={patientRecord.data}
+                      onClear={clearPatient}
+                    />
+                  )}
+                </>
               )}
 
               {namedPatient && <RxAllergyRecord patient={draft.patient} status={allergyStatus} />}
@@ -1290,11 +1477,21 @@ function PrescriptionPad() {
           />
           </div>
           */}
-          <p className="text-caption text-text-subtle order-7 flex items-start gap-2 px-1">
-            <Lock aria-hidden className="mt-0.5 size-3.5 shrink-0" />
-            Prescriptions are append-only. Once this is saved it cannot be edited or deleted — a
-            correction is a new prescription, written from this pad and printed over the old one.
-          </p>
+          <div className="order-7 flex flex-col gap-1.5 px-1">
+            <p className="text-caption text-text-subtle flex items-start gap-2">
+              <Lock aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+              {editId
+                ? 'You are correcting a saved prescription. Every change is written to the audit log, and the printed page re-renders from the corrected record.'
+                : 'Saving writes the prescription as a permanent record. A saved prescription can be reopened and corrected later; it cannot be deleted.'}
+            </p>
+            {draftSavedAt && !saved && (
+              <p className="text-caption text-text-subtle flex items-center gap-1.5">
+                <CheckCircle2 aria-hidden className="size-3.5 shrink-0" />
+                Draft saved on this device
+                {restoredAt ? '' : ' — a reload will restore it'}.
+              </p>
+            )}
+          </div>
 
           {/* Reserves the fixed action bar's measured height. `order-8` because
               every card in this column is explicitly ordered and an unordered
@@ -1416,7 +1613,7 @@ function PrescriptionPad() {
                   iconLeft={<Save className="size-4" />}
                   className={cn(TAP_TARGET, 'flex-1 basis-24 sm:flex-none')}
                 >
-                  Save
+                  {editId ? 'Update' : 'Save'}
                 </Button>
 
                 <Button
@@ -1427,7 +1624,7 @@ function PrescriptionPad() {
                   aria-describedby={ready ? undefined : 'rx-blocked-hint'}
                   className={cn(TAP_TARGET, 'flex-1 basis-40 sm:flex-none', !ready && 'opacity-60')}
                 >
-                  Save &amp; print
+                  {editId ? 'Update & print' : 'Save & print'}
                 </Button>
               </>
             )}

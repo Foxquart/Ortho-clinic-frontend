@@ -16,6 +16,7 @@ import { addDays, differenceInCalendarDays, format, parseISO } from 'date-fns'
 import { ageToDob } from '../patients/age'
 import type {
   MedicineDosageForm,
+  PrescriptionDetailResponse,
   PrescriptionTemplateCreate,
   PrescriptionTemplateResponse,
   RxExtraField,
@@ -635,6 +636,80 @@ export function newDraft(): RxDraft {
     procedure: blank(''),
     consult: blank(''),
     followUpDate: blank(''),
+  }
+}
+
+/**
+ * Load a saved prescription back onto the pad for editing.
+ *
+ * Every value is marked `defaulted`, not `entered`: the doctor is looking at
+ * the record as it was written, and nothing becomes "typed just now" until
+ * they actually touch it. The patient is carried by id and name only — the
+ * printed page re-reads the full record server-side, and allergies are fetched
+ * by the pad like they are for any selected patient.
+ *
+ * `newKey` is called once per medicine row, exactly like `applyPrevious`.
+ */
+export function draftFromPrescription(
+  rx: PrescriptionDetailResponse,
+  newKey: () => string,
+): RxDraft {
+  const text = (value: string | null | undefined): FieldState<string> => defaulted(value ?? '')
+  const number = (value: number | string | null | undefined): FieldState<string> =>
+    defaulted(value == null ? '' : String(value))
+
+  const first = rx.patient?.first_name ?? rx.patient_name?.split(' ')[0] ?? ''
+  const last =
+    rx.patient?.last_name ?? (rx.patient_name ? rx.patient_name.split(' ').slice(1).join(' ') : '')
+  /* `procedure` and `consult` are returned by the API but missing from the
+     generated `PrescriptionDetailResponse` type (the same omission `RepeatSource`
+     works around). Read them through the widened shape without pretending the
+     type says otherwise. */
+  const extra = rx as PrescriptionDetailResponse & {
+    procedure?: string | null
+    consult?: string | null
+  }
+
+  return {
+    patient: {
+      id: rx.patient_id,
+      firstName: first,
+      lastName: last,
+      phone: rx.patient?.phone ?? '',
+      allergies: [],
+    },
+    vitalsBp: text(rx.vitals_bp),
+    vitalsSpo2: number(rx.vitals_spo2),
+    vitalsPulse: number(rx.vitals_pulse_bpm),
+    vitalsHeight: number(rx.vitals_height_cm),
+    vitalsWeight: number(rx.vitals_weight_kg),
+    diagnosis: text(rx.diagnosis),
+    examinationFindings: text(rx.examination_findings),
+    chiefComplaint: text(rx.chief_complaint),
+    extraFields: (rx.extra_fields ?? []).map((field) => ({
+      key: field.key,
+      label: field.label,
+      value: defaulted(field.value),
+    })),
+    rows: rx.items.map((item) =>
+      rowFromPrevious(newKey(), {
+        medicine_id: item.medicine.id,
+        medicine_name: item.medicine.name,
+        dosage_form: item.medicine.dosage_form,
+        frequency: item.frequency,
+        duration_days: item.duration_days,
+        quantity: item.quantity,
+        instructions: item.instructions,
+        food_timing: item.food_timing,
+      }),
+    ),
+    advice: text(rx.advice),
+    investigations: text(rx.investigations),
+    investigationIds: [...(rx.investigation_ids ?? [])],
+    notes: text(rx.notes),
+    procedure: text(extra.procedure),
+    consult: text(extra.consult),
+    followUpDate: text(rx.follow_up_date),
   }
 }
 

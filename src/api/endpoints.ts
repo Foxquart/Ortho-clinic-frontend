@@ -244,7 +244,7 @@ export const endpoints = {
     reactivate: (id: UUID) => `/medicines/${id}/reactivate`,
   },
 
-  /** Tag `prescriptions`. Create-and-read only: no PATCH, no DELETE, no void endpoint despite `PrescriptionStatus` having a `"voided"` value. */
+  /** Tag `prescriptions`. Create, read and correct (PATCH an active one); no DELETE and no void endpoint despite `PrescriptionStatus` having a `"voided"` value. */
   prescriptions: {
     /** GET (`ListPrescriptionsParams`) -> `Paginated<PrescriptionResponse>` · POST (`PrescriptionCreateRequest`) -> 201 `PrescriptionDetailResponse` [WRITE: needs CSRF] */
     list: '/prescriptions',
@@ -252,8 +252,17 @@ export const endpoints = {
     statsToday: '/prescriptions/stats/today',
     /** POST — same path as `list`. Auto-creates the patient/visit and completes any linked appointment. [WRITE: needs CSRF] */
     create: '/prescriptions',
-    /** GET -> `PrescriptionDetailResponse`. */
+    /** GET -> `PrescriptionDetailResponse` · PATCH (`PrescriptionUpdateRequest`) -> `PrescriptionDetailResponse` [WRITE: needs CSRF] */
     byId: (id: UUID) => `/prescriptions/${id}`,
+    /**
+     * PATCH (`PrescriptionUpdateRequest`) -> `PrescriptionDetailResponse`
+     * [WRITE: needs CSRF]
+     *
+     * Corrects an already-saved, still-active prescription in place. The
+     * patient, visit, number and idempotency key are fixed; the clinical
+     * fields and medicine lines are replaced. The change is audited.
+     */
+    update: (id: UUID) => `/prescriptions/${id}`,
     /** GET -> `PrescriptionPrintResponse` — self-contained A4 HTML as a JSON string field. */
     print: (id: UUID) => `/prescriptions/${id}/print`,
     /** GET -> `text/html` (NOT JSON) — open directly in a tab for the browser print dialog. */

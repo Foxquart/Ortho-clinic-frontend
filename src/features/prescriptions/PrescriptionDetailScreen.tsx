@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { ArrowLeft, CalendarCheck, FileDown, Lock, Printer, Stethoscope } from 'lucide-react'
+import { ArrowLeft, CalendarCheck, FileDown, Lock, Pencil, Printer, Stethoscope } from 'lucide-react'
 import { API_BASE_URL, apiGet, apiGetBlob, resolveApiUrl } from '@/api/http'
 import { errorMessage, toApiError } from '@/api/errors'
 import { endpoints } from '@/api/endpoints'
@@ -271,8 +271,19 @@ export function PrescriptionDetailScreen() {
              tidy row he has to aim at. From `sm` up they go back to being a
              right-aligned row of natural-width buttons. */
           <>
-            {/* Prescriptions are append-only: no edit, no delete, no void. The
-                only forward action is writing a new one for the same patient. */}
+            {/* A saved prescription can be corrected while it is active. The
+                pad reopens with this record laid over it and saves back with a
+                PATCH, audited like any other change. */}
+            {can('prescription.write') && rx.status === 'active' && (
+              <Button
+                variant="secondary"
+                className="min-h-tap w-full sm:min-h-0 sm:w-auto"
+                onClick={() => navigate(`/prescriptions/${rx.id}/edit`)}
+                iconLeft={<Pencil className="size-4" />}
+              >
+                Edit prescription
+              </Button>
+            )}
             {can('prescription.write') && patientId && (
               <Button
                 variant="secondary"
@@ -309,13 +320,14 @@ export function PrescriptionDetailScreen() {
         }
       />
 
-      {/* There is deliberately no Edit and no Delete, so this says why in the
-          place someone would go looking for them. Silence would read as an
-          oversight, and the doctor would keep hunting. */}
+      {/* Say the boundary out loud: correctable while active, frozen once
+          voided, never deletable. Silence here would leave the doctor hunting
+          for a control that is not there. */}
       <p className="text-caption text-text-subtle flex items-start gap-2">
         <Lock aria-hidden className="mt-0.5 size-3.5 shrink-0" />
-        This prescription is a signed record: it cannot be edited or deleted. To correct it, write a
-        new prescription for the same patient and hand that one over instead.
+        {rx.status === 'active'
+          ? 'This is the signed record of the visit. It can be corrected while it is active — every edit is kept in the audit log. It cannot be deleted.'
+          : 'This prescription has been voided. It is kept as history and can no longer be edited.'}
       </p>
 
       <RxAllergyBannerView
@@ -433,8 +445,8 @@ export function PrescriptionDetailScreen() {
       </Card>
 
       <p className="text-caption text-text-subtle">
-        Prescriptions are a permanent record — they cannot be edited or deleted. Write a new one
-        instead.
+        Corrections are allowed while the prescription is active and are recorded in the audit log.
+        Nothing here can be deleted.
       </p>
     </div>
   )

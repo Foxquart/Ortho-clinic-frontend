@@ -1,11 +1,16 @@
 import { describe, expect, test } from 'bun:test'
-import type { MedicineResponse, PrescriptionTemplateResponse } from '@/api/schema'
+import type {
+  MedicineResponse,
+  PrescriptionDetailResponse,
+  PrescriptionTemplateResponse,
+} from '@/api/schema'
 import {
   applyPrevious,
   applyTemplate,
   blank,
   COMORBIDITIES_KEY,
   COMORBIDITIES_LABEL,
+  draftFromPrescription,
   entered,
   extraValue,
   hasTemplateContent,
@@ -346,6 +351,87 @@ describe('examination findings and custom sections', () => {
     const orphan = setExtraField(newDraft(), 'custom:old', 'Old section', entered('kept'))
     const shown = shownSections(orphan, layout)
     expect(shown.at(-1)).toEqual({ key: 'custom:old', label: 'Old section', visible: true })
+  })
+})
+
+describe('draftFromPrescription', () => {
+  const rx = {
+    id: 'rx1',
+    prescription_number: 'RX-000001',
+    version: 1,
+    patient_id: 'p1',
+    patient: { id: 'p1', first_name: 'Asha', last_name: 'Roy', phone: '9000000000', email: null },
+    doctor_id: 'd1',
+    appointment_id: null,
+    diagnosis: 'Knee OA',
+    chief_complaint: 'Knee pain',
+    examination_findings: 'Tenderness',
+    extra_fields: [{ key: COMORBIDITIES_KEY, label: COMORBIDITIES_LABEL, value: 'Diabetes' }],
+    advice: 'Rest',
+    investigations: 'X-ray knee',
+    investigation_ids: ['inv1'],
+    notes: 'Private',
+    procedure: 'NA',
+    consult: 'Physio',
+    vitals_bp: '120/80',
+    vitals_spo2: 98,
+    vitals_height_cm: '170',
+    vitals_pulse_bpm: 72,
+    vitals_weight_kg: '68.50',
+    follow_up_date: '2026-09-01',
+    status: 'active',
+    created_at: '2026-08-01T10:00:00Z',
+    items: [
+      {
+        id: 'i1',
+        frequency: '1-0-1',
+        duration_days: 5,
+        quantity: 10,
+        instructions: 'After food',
+        food_timing: 'after',
+        sort_order: 1,
+        medicine: { id: 'm1', name: 'Dolo', dosage_form: 'tablet' },
+      },
+    ],
+  } as unknown as PrescriptionDetailResponse
+
+  test('loads the record back onto the pad as carried-over values', () => {
+    const draft = draftFromPrescription(rx, () => 'row-1')
+
+    expect(draft.patient.id).toBe('p1')
+    expect(draft.patient.firstName).toBe('Asha')
+    expect(draft.patient.lastName).toBe('Roy')
+    expect(draft.diagnosis).toEqual({ value: 'Knee OA', provenance: 'defaulted' })
+    expect(draft.vitalsSpo2.value).toBe('98')
+    expect(draft.vitalsWeight.value).toBe('68.50')
+    expect(draft.investigationIds).toEqual(['inv1'])
+    expect(extraValue(draft, COMORBIDITIES_KEY).value).toBe('Diabetes')
+    expect(draft.rows).toHaveLength(1)
+    expect(draft.rows[0].medicineId).toBe('m1')
+    expect(draft.rows[0].medicineName).toBe('Dolo')
+    expect(draft.rows[0].food).toBe('after')
+    expect(draft.rows[0].frequency).toEqual({ value: '1-0-1', provenance: 'defaulted' })
+  })
+
+  test('round-trips back into a save payload without inventing values', () => {
+    const draft = draftFromPrescription(rx, () => 'row-1')
+    const body = toApiRequest(draft)
+
+    expect(body.patient_id).toBe('p1')
+    expect(body.diagnosis).toBe('Knee OA')
+    expect(body.procedure).toBe('NA')
+    expect(body.consult).toBe('Physio')
+    expect(body.vitals_spo2).toBe(98)
+    expect(body.items).toEqual([
+      {
+        medicine_id: 'm1',
+        frequency: '1-0-1',
+        duration_days: 5,
+        quantity: 10,
+        instructions: 'After food',
+        food_timing: 'after',
+      },
+    ])
   })
 })
 

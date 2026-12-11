@@ -194,7 +194,15 @@ const appRoutes = {
                 { path: 'prescriptions', element: <PrescriptionListScreen /> },
                 {
                   element: <RequireCapability capability="prescription.write" />,
-                  children: [{ path: 'prescriptions/new', element: <PrescriptionPadScreen /> }],
+                  children: [
+                    { path: 'prescriptions/new', element: <PrescriptionPadScreen /> },
+                    {
+                      /* Correcting a saved prescription reuses the pad: same
+                         fields, same validation, same print template. */
+                      path: 'prescriptions/:prescriptionId/edit',
+                      element: <PrescriptionPadScreen />,
+                    },
+                  ],
                 },
                 {
                   path: 'prescriptions/:prescriptionId',
